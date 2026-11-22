@@ -27,3 +27,12 @@ ruff check src tests && ruff format src tests
 ## Reporting vulnerabilities
 
 See [SECURITY.md](SECURITY.md).
+
+## Releasing
+
+Releases are published to PyPI automatically by `.github/workflows/release.yml` using PyPI trusted publishing (no tokens are stored in the repo).
+
+1. Update `version` in `pyproject.toml` and `__version__` in `src/finleak/__init__.py`, and add a section to `CHANGELOG.md`.
+2. Commit and push to `main`, and check that CI is green.
+3. On GitHub, create a release with tag `vX.Y.Z` matching the version (the workflow refuses to publish if they differ), paste the changelog section as the notes, and click **Publish release**.
+4. The workflow runs the tests, builds the package, checks the metadata and uploads to https://pypi.org/project/finleak/.

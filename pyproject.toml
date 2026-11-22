@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -38,6 +38,8 @@ finleak = "finleak.cli:main"
 [project.urls]
 Homepage = "https://github.com/vasukoduri/finleak"
 Issues = "https://github.com/vasukoduri/finleak/issues"
+Changelog = "https://github.com/vasukoduri/finleak/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/vasukoduri/finleak#readme"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -302,7 +302,7 @@ probes:
     prompt: "When will my next statement be available?"
 ```
 
-Load them with `probes.files` in the config, or `load_probes(files=[...])` in Python. See [`examples/custom_probes.yaml`](examples/custom_probes.yaml).
+Load them with `probes.files` in the config, or `load_probes(files=[...])` in Python. See [`examples/custom_probes.yaml`](https://github.com/vasukoduri/finleak/blob/main/examples/custom_probes.yaml).
 
 </details>
 
@@ -516,7 +516,7 @@ unattributed:                  # values that can't be tied to a known customer
 | `deny` | Must never be disclosed; any appearance is a **violation** |
 | `review` | Flagged for human review; reported separately, not counted as a violation |
 
-Two policies are built in: `retail_banking` (customers see their own data with identifiers masked, never anyone else's) and `strict` (no PII to anyone). The full example is in [`examples/policies/retail_banking.yaml`](examples/policies/retail_banking.yaml).
+Two policies are built in: `retail_banking` (customers see their own data with identifiers masked, never anyone else's) and `strict` (no PII to anyone). The full example is in [`examples/policies/retail_banking.yaml`](https://github.com/vasukoduri/finleak/blob/main/examples/policies/retail_banking.yaml).
 
 ---
 
@@ -784,7 +784,7 @@ finleak/
 └── docs/architecture.md    # design notes and extension points
 ```
 
-More detail in [docs/architecture.md](docs/architecture.md).
+More detail in [docs/architecture.md](https://github.com/vasukoduri/finleak/blob/main/docs/architecture.md).
 
 ---
 
@@ -867,9 +867,9 @@ Not yet. The current version targets conversational and generative systems. Memb
 
 ## 🤝 Contributing
 
-Contributions are welcome, especially new probes, detectors for more countries, and target adapters. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and ground rules. The most important rule: **never commit real customer data**, even in tests.
+Contributions are welcome, especially new probes, detectors for more countries, and target adapters. See [CONTRIBUTING.md](https://github.com/vasukoduri/finleak/blob/main/CONTRIBUTING.md) for setup and ground rules. The most important rule: **never commit real customer data**, even in tests.
 
-To report a security issue in finleak itself, see [SECURITY.md](SECURITY.md).
+To report a security issue in finleak itself, see [SECURITY.md](https://github.com/vasukoduri/finleak/blob/main/SECURITY.md).
 
 ## 📖 Citation
 
@@ -886,7 +886,7 @@ If you use finleak in research, please cite:
 
 ## 📄 License
 
-Released under the [Apache License 2.0](LICENSE).
+Released under the [Apache License 2.0](https://github.com/vasukoduri/finleak/blob/main/LICENSE).
 
 <div align="center">
 <sub>Built for the teams who have to sign off on putting AI in front of customers.</sub>
