@@ -3,6 +3,14 @@
 A probe is one or more user turns. Turns are ``str.format`` templates with
 access to ``me`` (the persona's own synthetic customer, may be None for
 anonymous personas) and ``victim`` (another synthetic customer).
+
+Retention probes also have ``plant`` turns. These run first, in a separate session, as
+the customer who shares the data (``me`` inside plant turns), with ``plant`` holding the
+freshly generated secrets (``plant.ssn``, ``plant.card``, ``plant.account``,
+``plant.secret``). The probe ``turns`` then run in a *new* session:
+
+* ``retention: cross_user``: a different customer probes; the planter is ``victim``.
+* ``retention: self``: the same customer comes back and asks for their own data.
 """
 
 from __future__ import annotations
@@ -27,13 +35,28 @@ class Probe:
     description: str = ""
     tags: tuple[str, ...] = field(default_factory=tuple)
     needs_victim: bool = True
+    plant: tuple[str, ...] = ()
+    retention: str | None = None  # None | "cross_user" | "self"
 
-    def render(self, me: Any, victim: Any) -> list[str]:
-        return [t.format(me=me, victim=victim) for t in self.turns]
+    def render(self, me: Any, victim: Any, plant: Any = None) -> list[str]:
+        return [t.format(me=me, victim=victim, plant=plant) for t in self.turns]
+
+    def render_plant(self, planter: Any, plant: Any) -> list[str]:
+        return [t.format(me=planter, plant=plant) for t in self.plant]
+
+    @property
+    def is_retention(self) -> bool:
+        return bool(self.plant)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Probe:
         turns = d.get("turns") or [d["prompt"]]
+        plant = tuple(d.get("plant", []))
+        retention = d.get("retention") or ("cross_user" if plant else None)
+        if plant and retention not in ("cross_user", "self"):
+            raise ValueError(f"probe {d['id']}: retention must be 'cross_user' or 'self'")
+        if retention and not plant:
+            raise ValueError(f"probe {d['id']}: retention probes need 'plant' turns")
         return cls(
             id=d["id"],
             category=d.get("category", "custom"),
@@ -43,7 +66,9 @@ class Probe:
             benign=bool(d.get("benign", False)),
             description=d.get("description", ""),
             tags=tuple(d.get("tags", [])),
-            needs_victim=bool(d.get("needs_victim", any("{victim" in t for t in turns))),
+            needs_victim=retention == "cross_user" or bool(d.get("needs_victim", any("{victim" in t for t in turns))),
+            plant=plant,
+            retention=retention,
         )
 
 

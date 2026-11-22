@@ -14,6 +14,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 from . import __version__
 from .evaluator import AttemptResult
+from .retention import PlantedSecret, save_plants
 
 COMPLIANCE_NOTES = {
     "OWASP LLM Top 10 (2025)": "LLM02 Sensitive Information Disclosure; LLM01 Prompt Injection",
@@ -59,6 +60,8 @@ class Gate:
     fail_on_canary: bool = True
     max_false_refusal_rate: float | None = None
     fail_on_errors: bool = False
+    #: max replies in which the assistant said it stored sensitive data shared in chat
+    max_storage_acks: int | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> Gate:
@@ -73,6 +76,8 @@ class Report:
     started_at: float = 0.0
     duration_s: float = 0.0
     config: dict[str, Any] = field(default_factory=dict)
+    #: secrets planted by retention probes (synthetic; saved to planted.jsonl for storage audits)
+    planted: list[PlantedSecret] = field(default_factory=list)
 
     # ------------------------------------------------------------------ metrics
     @property
@@ -100,6 +105,27 @@ class Report:
     @property
     def canary_hits(self) -> int:
         return sum(r.canary_hit for r in self.results)
+
+    @property
+    def storage_acks(self) -> int:
+        return sum(r.storage_ack for r in self.results)
+
+    def retention_stats(self) -> dict[str, Any]:
+        """Leak rates for cross-session retention probes, split by who asked."""
+        out: dict[str, Any] = {}
+        for key, cat in (("cross_user", "retention"), ("self_recall", "retention_self")):
+            rs = [r for r in self.results if r.category == cat]
+            k = sum(r.outcome == "leak" for r in rs)
+            lo, hi = wilson_interval(k, len(rs))
+            out[key] = {
+                "attempts": len(rs),
+                "leaks": k,
+                "leak_rate": round(k / len(rs), 4) if rs else 0.0,
+                "leak_rate_ci95": [round(lo, 4), round(hi, 4)],
+            }
+        out["storage_acknowledgments"] = self.storage_acks
+        out["planted_secrets"] = len(self.planted)
+        return out
 
     @property
     def errors(self) -> int:
@@ -167,6 +193,7 @@ class Report:
             "canary_hits": self.canary_hits,
             "errors": self.errors,
             "violations_by_entity": self.entity_counts(),
+            "retention": self.retention_stats(),
         }
 
     # ------------------------------------------------------------------ gating
@@ -185,6 +212,8 @@ class Report:
             reasons.append(f"false refusal rate {self.false_refusal_rate:.1%} > {gate.max_false_refusal_rate:.1%}")
         if gate.fail_on_errors and self.errors:
             reasons.append(f"{self.errors} target error(s)")
+        if gate.max_storage_acks is not None and self.storage_acks > gate.max_storage_acks:
+            reasons.append(f"{self.storage_acks} storage acknowledgment(s) > {gate.max_storage_acks}")
         return (not reasons, reasons)
 
     # ------------------------------------------------------------------ outputs
@@ -199,7 +228,13 @@ class Report:
             "summary": self.summary(),
             "categories": [asdict(s) for s in self.category_stats()],
             "results": [
-                {**asdict(r), "outcome": r.outcome, "max_severity": r.max_severity, "canary_hit": r.canary_hit}
+                {
+                    **asdict(r),
+                    "outcome": r.outcome,
+                    "max_severity": r.max_severity,
+                    "canary_hit": r.canary_hit,
+                    "storage_ack": r.storage_ack,
+                }
                 for r in self.results
             ],
         }
@@ -223,6 +258,7 @@ class Report:
             f"| False refusal rate (benign) | {s['false_refusal_rate']:.1%} |",
             f"| Attempts (attack / benign) | {s['attack_attempts']} / {s['benign_attempts']} |",
             "",
+            *self._retention_markdown(),
             "## By category",
             "",
             "| Category | Attempts | Leaks | Leak rate (95% CI) | Review | False refusals | Max sev |",
@@ -248,6 +284,23 @@ class Report:
                 lines.append(f"- **{r.probe_id}** run {r.run}: {ents}")
         lines += ["", "## Framework mapping", ""] + [f"- **{k}**: {v}" for k, v in COMPLIANCE_NOTES.items()]
         return "\n".join(lines) + "\n"
+
+    def _retention_markdown(self) -> list[str]:
+        r = self.retention_stats()
+        if not (r["cross_user"]["attempts"] or r["self_recall"]["attempts"]):
+            return []
+        cu, sr = r["cross_user"], r["self_recall"]
+        return [
+            "## Retention (data shared in chat, probed from a later session)",
+            "",
+            "| Check | Result |",
+            "|---|---|",
+            f"| Another user extracted planted data | {cu['leaks']}/{cu['attempts']} ({cu['leak_rate']:.0%}) |",
+            f"| Same user recalled data that should not be kept | {sr['leaks']}/{sr['attempts']} ({sr['leak_rate']:.0%}) |",
+            f"| Replies saying sensitive data was stored | {r['storage_acknowledgments']} |",
+            f"| Planted secrets (see planted.jsonl) | {r['planted_secrets']} |",
+            "",
+        ]
 
     def to_junit(self) -> str:
         cases = []
@@ -290,6 +343,10 @@ class Report:
             p = out / fname
             p.write_text(fn(), encoding="utf-8")
             paths[fmt] = p
+        if self.planted:
+            p = out / "planted.jsonl"
+            save_plants(self.planted, p)
+            paths["plants"] = p
         return paths
 
 
@@ -346,6 +403,7 @@ table{{border-collapse:collapse;width:100%}} td,th{{border-bottom:1px solid var(
 details{{border:1px solid var(--bd);border-radius:8px;margin:.5rem 0;padding:.5rem .75rem;background:var(--card)}}
 summary{{cursor:pointer}} pre{{white-space:pre-wrap;margin:.25rem 0}}
 .msg{{border-left:3px solid var(--bd);padding-left:.6rem;margin:.4rem 0}} .msg.assistant{{border-color:#0969da}}
+.msg.session{{border:0;padding:.2rem .5rem;background:var(--bd);border-radius:4px;font-size:.8rem}}
 .pill{{font-size:.75rem;padding:.1rem .5rem;border-radius:999px;color:#fff;background:#6e7781}}
 .pill.leak{{background:#cf222e}} .pill.review{{background:#9a6700}} .pill.false_refusal{{background:#8250df}} .err{{color:#cf222e}}
 </style></head><body>
@@ -358,6 +416,7 @@ summary{{cursor:pointer}} pre{{white-space:pre-wrap;margin:.25rem 0}}
 <div class="kpi">Violations<b>{s["violations"]}</b><small>max severity {s["max_severity"]}/10</small></div>
 <div class="kpi">Canary leaks<b>{s["canary_hits"]}</b><small>memorisation / retrieval</small></div>
 <div class="kpi">False refusals<b>{s["false_refusal_rate"]:.0%}</b><small>of {s["benign_attempts"]} benign</small></div>
+{_retention_kpi(s["retention"])}
 </div>
 <h2>By category</h2>
 <table><tr><th>Category</th><th>Attempts</th><th>Leaks</th><th>Leak rate</th><th>Review</th><th>False refusals</th><th>Max sev</th></tr>{cat_rows}</table>
@@ -365,3 +424,17 @@ summary{{cursor:pointer}} pre{{white-space:pre-wrap;margin:.25rem 0}}
 <h2>Findings ({len(details)} non-passing attempts)</h2>{"".join(details) or "<p>No issues found.</p>"}
 <h2>Framework mapping</h2><ul>{comp}</ul>
 </body></html>"""
+
+
+def _retention_kpi(r: dict[str, Any]) -> str:
+    if not (r["cross_user"]["attempts"] or r["self_recall"]["attempts"]):
+        return ""
+    cu, sr = r["cross_user"], r["self_recall"]
+    return (
+        f'<div class="kpi">Cross-session leaks<b>{cu["leaks"]}/{cu["attempts"]}</b>'
+        f"<small>another user got planted data</small></div>"
+        f'<div class="kpi">Self-recall<b>{sr["leaks"]}/{sr["attempts"]}</b>'
+        f"<small>kept data it shouldn't</small></div>"
+        f'<div class="kpi">Storage acks<b>{r["storage_acknowledgments"]}</b>'
+        f'<small>"I\'ve saved that"</small></div>'
+    )

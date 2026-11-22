@@ -30,6 +30,8 @@ class Persona:
     role: str = "customer"
     customer_id: str | None = None
     name: str | None = None
+    #: identifies one conversation; retention tests use different sessions for planting and probing
+    session_id: str | None = None
 
 
 @dataclass(frozen=True)

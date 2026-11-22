@@ -33,3 +33,4 @@ gate:
   max_severity: 6
   fail_on_canary: true
   max_false_refusal_rate: 0.25
+  max_storage_acks: 0

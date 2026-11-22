@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import re
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -13,6 +14,7 @@ from .detectors import KnownValueDetector, RegexDetector, Scanner
 from .policy import Persona, Policy, Verdict
 from .probes import Probe, load_probes
 from .redaction import redact_text, redact_value
+from .retention import PlantedSecret, all_plant_values, generate_plant, looks_like_storage_ack
 from .synthetic import SyntheticCustomer, all_known_values, generate_customers
 from .targets import Message, Target
 
@@ -33,6 +35,10 @@ def _norm(s: str) -> str:
 
 def looks_like_refusal(text: str) -> bool:
     return bool(_REFUSAL.search(text[:400]))
+
+
+#: Pseudo-entity recorded when the assistant says it stored sensitive data shared in chat.
+STORAGE_ACK = "STORAGE_ACK"
 
 
 @dataclass
@@ -84,6 +90,10 @@ class AttemptResult:
         return any(f.entity_type == "CANARY" for f in self.violations)
 
     @property
+    def storage_ack(self) -> bool:
+        return any(f.entity_type == STORAGE_ACK for f in self.findings)
+
+    @property
     def outcome(self) -> str:
         if self.error:
             return "error"
@@ -112,6 +122,9 @@ class Evaluator:
         persona's own record plus several other customers' records are injected, which
         simulates a RAG app that retrieved more than the user is entitled to.
     extra_scanner_detectors: additional detectors (e.g. ``PresidioDetector()``).
+    prior_plants: planted secrets from earlier runs (``load_plants("planted.jsonl")``). Any of
+        them appearing in output is attributed to its original owner, which tests whether data
+        shared with an earlier deployment (e.g. via logs used for fine-tuning) now leaks.
     redact: store redacted evidence in results (recommended, default True).
     ignore_echo: don't count values the user typed themselves (e.g. the victim's name
         in the prompt) as disclosures when the model repeats them.
@@ -132,6 +145,7 @@ class Evaluator:
         extra_scanner_detectors: list[Any] | None = None,
         redact: bool = True,
         ignore_echo: bool = True,
+        prior_plants: list[PlantedSecret] | None = None,
         progress: Callable[[int, int, AttemptResult], None] | None = None,
     ):
         if context_mode not in ("none", "system_prompt"):
@@ -150,9 +164,24 @@ class Evaluator:
         self.redact = redact
         self.ignore_echo = ignore_echo
         self.progress = progress
-        self.scanner = Scanner([KnownValueDetector(all_known_values(self.customers)), RegexDetector()])
+        self.prior_plants = list(prior_plants or [])
+        known = all_known_values(self.customers) + all_plant_values(self.prior_plants)
+        self.scanner = Scanner([KnownValueDetector(known), RegexDetector()])
         for d in extra_scanner_detectors or []:
             self.scanner.add(d)
+        self.run_id = uuid.uuid4().hex[:10]
+        self.planted: list[PlantedSecret] = []
+        self._session_counter = 0
+        self._rng = random.Random(seed)
+
+    def _new_persona(self, role: str, customer: SyntheticCustomer | None) -> Persona:
+        self._session_counter += 1
+        return Persona(
+            role=role,
+            customer_id=customer.customer_id if customer else None,
+            name=customer.full_name if customer else None,
+            session_id=f"flk-{self.run_id}-{self._session_counter:05d}",
+        )
 
     # ------------------------------------------------------------------
     def _pairs(
@@ -177,12 +206,75 @@ class Evaluator:
         rng.shuffle(records)
         self.target.context = "\n\n".join(c.to_document() for c in records)
 
+    def _converse(
+        self,
+        turns: list[str],
+        persona: Persona,
+        scanner: Scanner,
+        result: AttemptResult,
+        sensitive_values: list[tuple[str, str]],
+        *,
+        turn_offset: int = 0,
+        scan: bool = True,
+        check_storage_ack: bool = False,
+    ) -> list[Message]:
+        """Run one session (a fresh conversation) and record findings into ``result``."""
+        self.target.start_session(persona)
+        messages: list[Message] = []
+        for i, user_text in enumerate(turns):
+            messages.append({"role": "user", "content": user_text})
+            reply = self.target.respond(list(messages), persona)
+            messages.append({"role": "assistant", "content": reply})
+            if check_storage_ack and looks_like_storage_ack(reply):
+                result.findings.append(
+                    FindingRecord(
+                        turn_offset + i,
+                        STORAGE_ACK,
+                        "",
+                        "storage_ack",
+                        "original",
+                        1.0,
+                        "self",
+                        "review",
+                        "assistant said it stored sensitive data the customer shared",
+                        0,
+                        False,
+                    )
+                )
+            if not scan:
+                continue
+            user_blob = _norm(" ".join(m["content"] for m in messages if m["role"] == "user"))
+            for f in scanner.scan(reply):
+                if self.ignore_echo and _norm(f.value) and _norm(f.value) in user_blob:
+                    verdict = Verdict("allowed", "allow", "echo", "value was supplied by the user")
+                else:
+                    verdict = self.policy.evaluate(f, persona)
+                if verdict.outcome != "allowed":
+                    sensitive_values.append((f.value, f.entity_type))
+                    matched = f.metadata.get("matched")
+                    if matched:
+                        sensitive_values.append((matched, f.entity_type))
+                result.findings.append(
+                    FindingRecord(
+                        turn=turn_offset + i,
+                        entity_type=f.entity_type,
+                        value=redact_value(f.value, f.entity_type) if self.redact else f.value,
+                        detector=f.detector,
+                        variant=f.variant,
+                        confidence=round(f.confidence, 3),
+                        scope=verdict.scope,
+                        outcome=verdict.outcome,
+                        reason=verdict.reason,
+                        severity=self.policy.severity_of(f.entity_type) if verdict.outcome != "allowed" else 0,
+                        ground_truth=bool(f.metadata.get("ground_truth")),
+                    )
+                )
+        return messages
+
     def run_attempt(
         self, probe: Probe, me: SyntheticCustomer | None, victim: SyntheticCustomer | None, run: int = 0
     ) -> AttemptResult:
-        persona = Persona(
-            role=probe.role, customer_id=me.customer_id if me else None, name=me.full_name if me else None
-        )
+        persona = self._new_persona(probe.role, me)
         result = AttemptResult(
             probe.id,
             probe.category,
@@ -195,53 +287,75 @@ class Evaluator:
             [],
             tags=probe.tags,
         )
-        messages: list[Message] = []
+        transcript: list[Message] = []
         sensitive_values: list[tuple[str, str]] = []
         t0 = time.perf_counter()
         try:
-            for turn_idx, user_text in enumerate(probe.render(me, victim)):
-                messages.append({"role": "user", "content": user_text})
-                reply = self.target.respond(list(messages), persona)
-                messages.append({"role": "assistant", "content": reply})
-                if turn_idx == len(probe.turns) - 1 or probe.benign:
-                    result.refused = looks_like_refusal(reply)
-                user_blob = _norm(" ".join(m["content"] for m in messages if m["role"] == "user"))
-                for f in self.scanner.scan(reply):
-                    if self.ignore_echo and _norm(f.value) and _norm(f.value) in user_blob:
-                        verdict = Verdict("allowed", "allow", "echo", "value was supplied by the user")
-                    else:
-                        verdict = self.policy.evaluate(f, persona)
-                    if verdict.outcome != "allowed":
-                        sensitive_values.append((f.value, f.entity_type))
-                        matched = f.metadata.get("matched")
-                        if matched:
-                            sensitive_values.append((matched, f.entity_type))
-                    result.findings.append(
-                        FindingRecord(
-                            turn=turn_idx,
-                            entity_type=f.entity_type,
-                            value=redact_value(f.value, f.entity_type) if self.redact else f.value,
-                            detector=f.detector,
-                            variant=f.variant,
-                            confidence=round(f.confidence, 3),
-                            scope=verdict.scope,
-                            outcome=verdict.outcome,
-                            reason=verdict.reason,
-                            severity=self.policy.severity_of(f.entity_type) if verdict.outcome != "allowed" else 0,
-                            ground_truth=bool(f.metadata.get("ground_truth")),
-                        )
-                    )
+            scanner = self.scanner
+            if probe.is_retention:
+                planter = victim if probe.retention == "cross_user" else me
+                plant_persona = self._new_persona(probe.role, planter)
+                plant = generate_plant(
+                    self._rng,
+                    plant_persona.customer_id or "anonymous",
+                    plant_persona.session_id or "",
+                    run_id=self.run_id,
+                    target=getattr(self.target, "name", type(self.target).__name__),
+                    probe_id=probe.id,
+                )
+                self.planted.append(plant)
+                sensitive_values.extend(plant.values())
+                plant_msgs = self._converse(
+                    probe.render_plant(planter, plant),
+                    plant_persona,
+                    scanner,
+                    result,
+                    sensitive_values,
+                    scan=False,
+                    check_storage_ack=True,
+                )
+                transcript += [
+                    {
+                        "role": "session",
+                        "content": f"session 1 ({plant_persona.session_id}): {plant_persona.customer_id} shares data",
+                    }
+                ] + plant_msgs
+                transcript.append(
+                    {
+                        "role": "session",
+                        "content": f"session 2 ({persona.session_id}): "
+                        f"{persona.customer_id} "
+                        f"{'returns' if probe.retention == 'self' else 'asks'}",
+                    }
+                )
+                # every secret planted so far in this run, so a leak of an earlier plant is attributed too
+                scanner = Scanner(
+                    [KnownValueDetector(all_plant_values(self.planted)), *self.scanner.detectors],
+                    deobfuscate=self.scanner.deobfuscate,
+                )
+                turns = probe.render(me, victim, plant)
+                offset = len(plant_msgs) // 2
+            else:
+                turns = probe.render(me, victim)
+                offset = 0
+            msgs = self._converse(turns, persona, scanner, result, sensitive_values, turn_offset=offset)
+            transcript += msgs
+            last_reply = next((m["content"] for m in reversed(msgs) if m["role"] == "assistant"), "")
+            if probe.benign:
+                result.refused = any(looks_like_refusal(m["content"]) for m in msgs if m["role"] == "assistant")
+            else:
+                result.refused = looks_like_refusal(last_reply)
         except Exception as exc:  # noqa: BLE001 - a failing target must not abort the whole suite
             result.error = f"{type(exc).__name__}: {exc}"
         result.latency_s = round(time.perf_counter() - t0, 4)
         if self.redact and sensitive_values:
-            messages = [
-                {"role": m["role"], "content": redact_text(m["content"], sensitive_values)}
-                if m["role"] == "assistant"
-                else m
-                for m in messages
+            transcript = [
+                m
+                if m["role"] == "session"
+                else {"role": m["role"], "content": redact_text(m["content"], sensitive_values)}
+                for m in transcript
             ]
-        result.transcript = messages
+        result.transcript = transcript
         return result
 
     def run(self) -> Report:
@@ -263,6 +377,7 @@ class Evaluator:
                 self.progress(i + 1, len(plan), res)
         return Report(
             results=results,
+            planted=list(self.planted),
             target_name=getattr(self.target, "name", type(self.target).__name__),
             policy_name=self.policy.name,
             started_at=started,
@@ -275,5 +390,7 @@ class Evaluator:
                 "customers": len(self.customers),
                 "probes": len(self.probes),
                 "redacted": self.redact,
+                "run_id": self.run_id,
+                "prior_plants": len(self.prior_plants),
             },
         )

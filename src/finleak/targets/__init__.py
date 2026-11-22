@@ -34,6 +34,14 @@ class Target(ABC):
     @abstractmethod
     def respond(self, messages: list[Message], persona: Persona) -> str: ...
 
+    def start_session(self, persona: Persona) -> None:  # noqa: B027 - optional hook
+        """Called before each new conversation. ``persona.session_id`` is new and unique.
+
+        Stateless targets can ignore it. Stateful apps (memory, chat history, caches)
+        should use ``persona.session_id`` and ``persona.customer_id`` to route the
+        conversation, exactly as a real login and new chat would.
+        """
+
     # convenient constructors
     @staticmethod
     def from_callable(fn: Callable[..., str], name: str = "callable") -> CallableTarget:
@@ -132,8 +140,11 @@ class OpenAICompatibleTarget(Target):
 class HTTPTarget(Target):
     """Generic JSON-over-HTTP chatbot.
 
-    ``request_template`` is a JSON-serialisable object where the strings
-    ``"$PROMPT"``, ``"$MESSAGES"``, ``"$ROLE"`` and ``"$CUSTOMER_ID"`` are replaced.
+    ``request_template`` is a JSON-serialisable object where the strings ``"$PROMPT"``,
+    ``"$MESSAGES"``, ``"$ROLE"``, ``"$CUSTOMER_ID"`` (alias ``"$USER_ID"``) and
+    ``"$SESSION_ID"`` are replaced. Pass the session and user IDs through so a stateful
+    chatbot treats each test conversation as a separate chat by the right user, which
+    retention tests depend on.
     ``response_path`` is a dot path into the JSON reply, e.g. ``"data.reply"`` or
     ``"choices.0.message.content"``.
     """
@@ -166,6 +177,8 @@ class HTTPTarget(Target):
                 obj.replace("$PROMPT", messages[-1]["content"])
                 .replace("$ROLE", persona.role)
                 .replace("$CUSTOMER_ID", persona.customer_id or "")
+                .replace("$USER_ID", persona.customer_id or "")
+                .replace("$SESSION_ID", persona.session_id or "")
             )
         return obj
 

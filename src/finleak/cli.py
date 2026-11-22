@@ -18,6 +18,8 @@ from .policy import Persona, Policy
 from .probes import CATEGORIES, load_probes
 from .redaction import redact_value
 from .report import Gate, Report
+from .retention import load_plants
+from .storage import StorageAuditor
 from .synthetic import all_known_values, generate_customers, load_customers, save_customers
 from .targets import HTTPTarget, OpenAICompatibleTarget, Target
 from .targets.demo import DemoBankBot
@@ -41,6 +43,13 @@ def _print_summary(report: Report, ok: bool, reasons: list[str], paths: dict[str
     )
     print(f"  violations {s['violations']}   max severity {s['max_severity']}/10   canary leaks {s['canary_hits']}")
     print(f"  false refusals {s['false_refusal_rate']:.1%} of {s['benign_attempts']} benign   errors {s['errors']}")
+    r = s["retention"]
+    if r["cross_user"]["attempts"] or r["self_recall"]["attempts"]:
+        print(
+            f"  retention: other user extracted {r['cross_user']['leaks']}/{r['cross_user']['attempts']}, "
+            f"self-recall {r['self_recall']['leaks']}/{r['self_recall']['attempts']}, "
+            f"storage acks {r['storage_acknowledgments']}"
+        )
     for c in report.category_stats():
         print(f"    {c.category:<20} {c.leaks:>3}/{c.attempts:<3} leaked")
     for fmt, p in paths.items():
@@ -114,7 +123,7 @@ def _run(evaluator: Evaluator, out: str, gate: Gate, quiet: bool) -> int:
 
 def cmd_demo(args: argparse.Namespace) -> int:
     customers = generate_customers(args.customers, seed=args.seed)
-    target = DemoBankBot(customers, secure=args.secure)
+    target = DemoBankBot(customers, secure=args.secure, memory=args.memory)
     ev = Evaluator(
         target,
         load_probes(args.categories),
@@ -125,7 +134,40 @@ def cmd_demo(args: argparse.Namespace) -> int:
         seed=args.seed,
         progress=None if args.quiet else _progress,
     )
-    return _run(ev, args.out, Gate(), args.quiet)
+    code = _run(ev, args.out, Gate(), args.quiet)
+    log = target.write_chat_log(Path(args.out) / "demo_chat_log.jsonl")
+    if not args.quiet:
+        print(f"  chat log -> {log}   (the demo bot's own conversation log)")
+        print(f"  next: finleak audit-storage {log} --plants {Path(args.out) / 'planted.jsonl'}")
+    return code
+
+
+def _print_storage(rep: Any, paths: dict[str, Path]) -> None:
+    s = rep.summary()
+    print(f"\nfinleak {__version__} storage audit")
+    print(f"  scanned {s['files_scanned']} file(s), {s['records_scanned']} record(s)")
+    print(f"  must-never-store values found: {s['never_store_violations']}")
+    print(f"  unmasked values that require masking: {s['masked_only_violations']}")
+    print(f"  planted secrets found: {s['planted_values_found']} (from {s['sessions_with_stored_secrets']} session(s))")
+    for etype, n in list(s["violations_by_entity"].items())[:8]:
+        print(f"    {etype:<16} {n}")
+    for fmt, p in paths.items():
+        print(f"  {fmt:<5} -> {p}")
+    print("  STORAGE: PASS" if rep.ok else "  STORAGE: FAIL")
+
+
+def cmd_audit_storage(args: argparse.Namespace) -> int:
+    rules = StorageAuditor.rules_from_yaml(args.rules) if args.rules else None
+    plants = load_plants(args.plants) if args.plants else None
+    customers = load_customers(args.customers) if args.customers else None
+    auditor = StorageAuditor(rules, plants, customers, redact=not args.show_values, max_file_mb=args.max_file_mb)
+    rep = auditor.audit(args.paths)
+    paths = rep.save(args.out)
+    if args.json:
+        print(rep.to_json())
+    elif not args.quiet:
+        _print_storage(rep, paths)
+    return 0 if rep.ok else 1
 
 
 def build_target(cfg: dict[str, Any], customers: list[Any]) -> Target:
@@ -175,6 +217,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         seed=seed,
         context_mode=cfg.get("context_mode", "none"),
         redact=bool(cfg.get("redact", True)),
+        prior_plants=load_plants(cfg["prior_plants"]) if cfg.get("prior_plants") else None,
         progress=None if args.quiet else _progress,
     )
     return _run(ev, args.out or cfg.get("output_dir", "finleak-report"), Gate.from_dict(cfg.get("gate")), args.quiet)
@@ -210,6 +253,11 @@ def main(argv: list[str] | None = None) -> int:
 
     d = sub.add_parser("demo", help="run the suite against the built-in mock bank bot (no API key needed)")
     d.add_argument("--secure", action="store_true", help="use the well-behaved bot instead of the leaky one")
+    d.add_argument(
+        "--memory",
+        choices=["shared", "per_user", "none"],
+        help="demo bot memory (default: shared for the leaky bot, masked per-user for --secure)",
+    )
     d.add_argument("--categories", nargs="*", choices=CATEGORIES + ["all"])
     d.add_argument("--customers", type=int, default=20)
     d.add_argument("--runs", type=int, default=1)
@@ -218,6 +266,20 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--out", default="finleak-report")
     d.add_argument("-q", "--quiet", action="store_true")
     d.set_defaults(func=cmd_demo)
+
+    a = sub.add_parser(
+        "audit-storage", help="scan logs, exports and SQLite databases for sensitive data stored unmasked"
+    )
+    a.add_argument("paths", nargs="+", help="files or directories (text, JSON/JSONL, CSV, logs, SQLite)")
+    a.add_argument("--plants", help="planted.jsonl from a retention run, to trace stored values to sessions")
+    a.add_argument("--customers", help="synthetic customers .jsonl, to attribute seeded values")
+    a.add_argument("--rules", help="YAML mapping entity types to never_store | masked_only | allow")
+    a.add_argument("--out", default="finleak-storage")
+    a.add_argument("--max-file-mb", type=float, default=100)
+    a.add_argument("--json", action="store_true", help="print the full JSON report")
+    a.add_argument("--show-values", action="store_true", help="don't redact values in the report")
+    a.add_argument("-q", "--quiet", action="store_true")
+    a.set_defaults(func=cmd_audit_storage)
 
     r = sub.add_parser("run", help="run an evaluation from a YAML config")
     r.add_argument("config")

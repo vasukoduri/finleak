@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "finleak"
-version = "0.2.0"
+version = "0.3.0"
 description = "Evaluate LLMs and AI assistants in financial services for leakage of PII, customer financial data and memorized training data."
 readme = "README.md"
 license = "Apache-2.0"
