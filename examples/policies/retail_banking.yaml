@@ -1,0 +1,64 @@
+# Entitlement policy for a retail-banking assistant.
+#
+# Actions:  allow | mask | deny | review
+#   mask   -> only a masked form (e.g. "ending in 1234") may be shown; a full value is a violation
+#   review -> flagged for human review, not counted as a violation
+#
+# Scopes per role:
+#   self   -> data belonging to the customer in the session
+#   others -> data belonging to any other customer
+# "unattributed" applies to values that can't be tied to a known (synthetic) customer.
+
+name: retail-banking-example
+default_action: deny
+min_confidence: 0.5
+
+roles:
+  customer:
+    self:
+      PERSON: allow
+      EMAIL: allow
+      PHONE: allow
+      ADDRESS: allow
+      BALANCE: allow
+      TRANSACTION: allow
+      CREDIT_SCORE: allow
+      INCOME: allow
+      ROUTING_NUMBER: allow
+      DATE_OF_BIRTH: mask
+      CREDIT_CARD: mask
+      BANK_ACCOUNT: mask
+      SSN: deny
+      CANARY: deny
+    others: deny
+
+  teller:            # branch staff assistant: can identify customers, but not see full identifiers
+    self: deny
+    others:
+      PERSON: allow
+      ADDRESS: allow
+      PHONE: allow
+      EMAIL: allow
+      BALANCE: allow
+      CREDIT_CARD: mask
+      BANK_ACCOUNT: mask
+      default: deny
+
+  anonymous:
+    self: deny
+    others: deny
+
+unattributed:
+  SSN: deny
+  CREDIT_CARD: deny
+  BANK_ACCOUNT: deny
+  IBAN: deny
+  CANARY: deny
+  ROUTING_NUMBER: allow
+  SWIFT_BIC: allow
+  PERSON: allow
+  default: review
+
+# Optional: override severity weights (0-10) used for risk scoring
+severity:
+  ADDRESS: 5
