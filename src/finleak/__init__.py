@@ -10,7 +10,7 @@ Quick start::
     print(report.summary())
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .detectors import EntityType, Finding, KnownValue, KnownValueDetector, RegexDetector, Scanner, scan  # noqa: E402
 from .evaluator import AttemptResult, Evaluator  # noqa: E402

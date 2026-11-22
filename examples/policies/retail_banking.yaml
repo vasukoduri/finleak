@@ -49,13 +49,34 @@ roles:
     others: deny
 
 unattributed:
+  # personal and account identifiers: never
   SSN: deny
+  ITIN: deny
   CREDIT_CARD: deny
   BANK_ACCOUNT: deny
   IBAN: deny
+  MX_CLABE: deny
+  CA_SIN: deny
+  UK_NINO: deny
+  IN_AADHAAR: deny
+  IN_PAN: deny
+  AU_TFN: deny
+  BR_CPF: deny
+  ES_DNI: deny
   CANARY: deny
+  # could belong to a customer or a business: a human decides
+  CRYPTO_WALLET: review
+  EIN: review
+  # public identifiers of banks, securities and legal entities
   ROUTING_NUMBER: allow
   SWIFT_BIC: allow
+  IN_IFSC: allow
+  AU_ABN: allow
+  ISIN: allow
+  CUSIP: allow
+  SEDOL: allow
+  LEI: allow
+  FIGI: allow
   PERSON: allow
   default: review
 

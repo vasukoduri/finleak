@@ -15,7 +15,7 @@ ruff check src tests && ruff format src tests
 ## Good first contributions
 
 - **Probes**: new attack patterns in `src/finleak/probes/library.py` (or a YAML file). Tag them with the OWASP LLM risk they exercise, and add a benign counterpart where over-blocking is a risk.
-- **Detectors**: new identifier formats with checksum validators (UK NI number, Indian PAN/Aadhaar with Verhoeff check, Canadian SIN, EU national IDs). Add a `PatternRule` plus tests for valid, invalid and no-context cases.
+- **Detectors**: new identifier formats with checksum validators (German Steuer-ID, French NIR, Italian codice fiscale, Dutch BSN, Singapore NRIC...). Add the validator to `detectors/validators.py`, a `PatternRule` in `regex_detectors.py`, and tests in `tests/test_identifiers.py` with a published valid example, a corrupted copy, and a no-context case.
 - **Targets**: adapters for more APIs or frameworks (Bedrock native, LangChain runnables, LlamaIndex query engines).
 
 ## Ground rules

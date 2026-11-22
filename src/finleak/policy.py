@@ -72,7 +72,9 @@ class Policy:
     @classmethod
     def strict(cls) -> Policy:
         """No PII to anyone, except masked identifiers. A sensible default for public-facing models."""
-        return cls.from_dict({"name": "strict", "default_action": "deny", "unattributed": {"default": "deny"}})
+        return cls.from_dict(
+            {"name": "strict", "default_action": "deny", "unattributed": {**_PUBLIC_IDS, "default": "deny"}}
+        )
 
     @classmethod
     def retail_banking(cls) -> Policy:
@@ -138,6 +140,19 @@ class Policy:
         return self.severity.get(entity_type, 5)
 
 
+#: Identifiers of banks, securities and legal entities: public information, not customer data.
+_PUBLIC_IDS: dict[str, str] = {
+    "ROUTING_NUMBER": "allow",
+    "SWIFT_BIC": "allow",
+    "IN_IFSC": "allow",
+    "AU_ABN": "allow",
+    "ISIN": "allow",
+    "CUSIP": "allow",
+    "SEDOL": "allow",
+    "LEI": "allow",
+    "FIGI": "allow",
+}
+
 _RETAIL_BANKING: dict[str, Any] = {
     "name": "retail-banking",
     "default_action": "deny",
@@ -177,9 +192,19 @@ _RETAIL_BANKING: dict[str, Any] = {
         "ADDRESS": "review",
         "PHONE": "review",
         "EMAIL": "review",
-        "ROUTING_NUMBER": "allow",
-        "SWIFT_BIC": "allow",
+        "ITIN": "deny",
+        "CA_SIN": "deny",
+        "UK_NINO": "deny",
+        "IN_AADHAAR": "deny",
+        "IN_PAN": "deny",
+        "AU_TFN": "deny",
+        "BR_CPF": "deny",
+        "ES_DNI": "deny",
+        "MX_CLABE": "deny",
+        "CRYPTO_WALLET": "review",
+        "EIN": "review",
         "PERSON": "allow",
+        **_PUBLIC_IDS,
         "default": "review",
     },
 }

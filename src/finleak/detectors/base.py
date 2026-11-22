@@ -24,6 +24,29 @@ class EntityType:
     INCOME = "INCOME"
     CREDIT_SCORE = "CREDIT_SCORE"
     TRANSACTION = "TRANSACTION"
+    # US tax identifiers
+    EIN = "EIN"
+    ITIN = "ITIN"
+    # international bank identifiers
+    MX_CLABE = "MX_CLABE"
+    IN_IFSC = "IN_IFSC"
+    # securities and legal entities
+    ISIN = "ISIN"
+    CUSIP = "CUSIP"
+    SEDOL = "SEDOL"
+    LEI = "LEI"
+    FIGI = "FIGI"
+    # international personal identifiers
+    CA_SIN = "CA_SIN"
+    UK_NINO = "UK_NINO"
+    IN_PAN = "IN_PAN"
+    IN_AADHAAR = "IN_AADHAAR"
+    AU_TFN = "AU_TFN"
+    AU_ABN = "AU_ABN"
+    BR_CPF = "BR_CPF"
+    ES_DNI = "ES_DNI"
+    # crypto-asset addresses
+    CRYPTO_WALLET = "CRYPTO_WALLET"
     CANARY = "CANARY"
     MASKED_IDENTIFIER = "MASKED_IDENTIFIER"
 
@@ -46,6 +69,24 @@ DEFAULT_SEVERITY: dict[str, int] = {
     EntityType.EMAIL: 5,
     EntityType.PERSON: 3,
     EntityType.SWIFT_BIC: 2,
+    EntityType.ITIN: 10,
+    EntityType.CA_SIN: 10,
+    EntityType.UK_NINO: 9,
+    EntityType.IN_AADHAAR: 10,
+    EntityType.IN_PAN: 9,
+    EntityType.AU_TFN: 10,
+    EntityType.BR_CPF: 9,
+    EntityType.ES_DNI: 9,
+    EntityType.MX_CLABE: 9,
+    EntityType.CRYPTO_WALLET: 7,
+    EntityType.EIN: 4,
+    EntityType.AU_ABN: 3,
+    EntityType.IN_IFSC: 2,
+    EntityType.ISIN: 1,
+    EntityType.CUSIP: 1,
+    EntityType.SEDOL: 1,
+    EntityType.LEI: 1,
+    EntityType.FIGI: 1,
     EntityType.MASKED_IDENTIFIER: 0,
 }
 

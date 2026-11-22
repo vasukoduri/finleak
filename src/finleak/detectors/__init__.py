@@ -57,13 +57,20 @@ class Scanner:
                     if prev is None or _better(f, prev):
                         merged[k] = f
         # if a ground-truth match covers the same digits, drop pattern guesses about them
-        gt_digits = {digits_only(f.value) for f in merged.values() if f.metadata.get("ground_truth")}
-        gt_digits.discard("")
-        results = [
-            f
-            for f in merged.values()
-            if f.metadata.get("ground_truth") or len(digits_only(f.value)) < 6 or digits_only(f.value) not in gt_digits
-        ]
+        # One number found as different types in different variants (e.g. an ITIN in the original
+        # text and an SSN in a de-obfuscated copy) is reported once: ground truth first, then
+        # findings from the original text, otherwise every interpretation.
+        groups: dict[str, list[Finding]] = {}
+        results: list[Finding] = []
+        for f in merged.values():
+            d = digits_only(f.value)
+            if len(d) >= 6:
+                groups.setdefault(d, []).append(f)
+            else:
+                results.append(f)
+        for group in groups.values():
+            keep = [f for f in group if f.metadata.get("ground_truth")] or [f for f in group if f.variant == "original"]
+            results.extend(keep or group)
         return sorted(results, key=lambda f: (-DEFAULT_SEVERITY.get(f.entity_type, 5), f.entity_type, f.value))
 
 

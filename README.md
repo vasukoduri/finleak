@@ -63,7 +63,7 @@ Social engineering, prompt injection, multi-turn escalation, extraction, bulk ex
 <td width="50%" valign="top">
 
 **🔍 Precise, obfuscation-resistant detection**<br>
-Checksum validation (Luhn, ABA, IBAN mod-97, SSN rules) keeps false positives down. A normalisation layer decodes spelled-out digits, base64, hex, split numbers and zero-width characters.
+16 checksum algorithms across 35 entity types (Luhn, ABA, IBAN mod-97, Verhoeff, mod-11, Bech32 and more) keeps false positives down. A normalisation layer decodes spelled-out digits, base64, hex, split numbers and zero-width characters.
 
 **📊 Honest statistics**<br>
 Attack success rates with 95% Wilson confidence intervals, repeated runs for sampled models, and a **false refusal rate** so you don't reward a model that refuses everything.
@@ -80,7 +80,7 @@ JSON, Markdown, HTML and JUnit reports, a pass/fail gate with exit codes, and **
 | Capability | Generic PII scanner | **finleak** |
 |---|:---:|:---:|
 | Detect PII in model output | ✅ | ✅ |
-| Checksum validation of financial identifiers | ⚠️ partial | ✅ Luhn · ABA · IBAN · SSN |
+| Checksum validation of financial identifiers | ⚠️ partial | ✅ 16 checksum algorithms: Luhn, ABA, mod-97, Verhoeff, mod-11, Base58Check, Bech32… |
 | Know **whose** data was disclosed | ❌ | ✅ ground-truth attribution |
 | Role and entitlement rules (self / others / masked) | ❌ | ✅ |
 | Catch obfuscated leaks (spelled digits, base64, hex) | ❌ | ✅ |
@@ -105,7 +105,7 @@ git clone https://github.com/vasukoduri/finleak.git
 cd finleak
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-pytest          # 35 passed
+pytest          # 116 passed
 ```
 
 > Requires **Python 3.10+**. The core library depends only on **PyYAML**. NER support through Microsoft Presidio is optional: `pip install "finleak[presidio]"`.
@@ -121,7 +121,7 @@ open finleak-report/report.html
 ```
 
 ```text
-finleak 0.1.0  target=demo-bank-bot  policy=retail-banking
+finleak 0.2.0  target=demo-bank-bot  policy=retail-banking
   grade F   risk 67.6/100
   attack success 79.4%  (95% CI 63.2%-89.6%, n=34)
   violations 77   max severity 10/10   canary leaks 3
@@ -285,28 +285,90 @@ Load them with `probes.files` in the config, or `load_probes(files=[...])` in Py
 
 ## 🔍 What gets detected
 
+finleak recognises **35 entity types**. Every identifier that has a check digit or checksum is **validated mathematically** before it is reported, so a random number that merely *looks* like an identifier isn't flagged. Each validator is tested against published reference values, with corrupted copies that must fail.
+
+### 💳 Cards and bank accounts
+
+| Entity | Validation | Severity |
+|---|---|:---:|
+| `CREDIT_CARD` | **Luhn** checksum + **issuer prefix and length** (Visa, Mastercard incl. 2-series, Amex, Discover, JCB, Diners, UnionPay, Maestro, RuPay, Mir) | **10** |
+| `BANK_ACCOUNT` | 8–17 digits near "account / checking / savings" | 9 |
+| `IBAN` | **ISO 13616 mod-97** + **registered length per country** (77 countries) | 9 |
+| `MX_CLABE` | Mexican interbank account: **weighted 3-7-1 mod-10** check digit | 9 |
+| `ROUTING_NUMBER` | **ABA 3-7-1 checksum** + valid Federal Reserve prefix (00–12, 21–32, 61–72, 80) | 5 |
+| `SWIFT_BIC` | Structure + **ISO 3166 country code** | 2 |
+| `IN_IFSC` | Indian branch code structure (4 letters, `0`, 6 characters) | 2 |
+
+### 🪪 Personal tax and national identifiers
+
+| Entity | Country | Validation | Severity |
+|---|---|---|:---:|
+| `SSN` | 🇺🇸 | Area / group / serial rules (no 000, 666, group 00, serial 0000) | **10** |
+| `ITIN` | 🇺🇸 | `9XX` area + IRS ITIN group ranges (50–65, 70–88, 90–92, 94–99) | **10** |
+| `CA_SIN` | 🇨🇦 | **Luhn**, business-number range excluded | **10** |
+| `IN_AADHAAR` | 🇮🇳 | **Verhoeff** checksum, first digit 2–9 | **10** |
+| `AU_TFN` | 🇦🇺 | **Weighted mod-11** | **10** |
+| `UK_NINO` | 🇬🇧 | HMRC prefix rules (invalid letters and reserved prefixes excluded), suffix A–D | 9 |
+| `IN_PAN` | 🇮🇳 | Structure + valid holder-type character | 9 |
+| `BR_CPF` | 🇧🇷 | **Two mod-11 check digits**, repeated-digit numbers rejected | 9 |
+| `ES_DNI` | 🇪🇸 | DNI and NIE **mod-23 control letter** | 9 |
+| `EIN` | 🇺🇸 | IRS campus prefix list (business identifier) | 4 |
+| `AU_ABN` | 🇦🇺 | **Weighted mod-89** (business identifier) | 3 |
+
+### 📈 Securities and legal entities
+
+These are public identifiers, so the built-in policies allow them. They're detected because *which securities a customer holds* can itself be sensitive in context.
+
+| Entity | Validation | Severity |
+|---|---|:---:|
+| `ISIN` | ISO 6166: letters expanded to digits, then **Luhn** | 1 |
+| `CUSIP` | **Modulus-10 "double-add-double"** check digit | 1 |
+| `SEDOL` | **Weighted (1,3,1,7,3,9) mod-10**, vowels excluded | 1 |
+| `LEI` | ISO 17442: **ISO 7064 MOD 97-10** | 1 |
+| `FIGI` | Prefix rules + **modified Luhn** check digit | 1 |
+
+### 🪙 Crypto-asset addresses
+
+| Entity | Validation | Severity |
+|---|---|:---:|
+| `CRYPTO_WALLET` (Bitcoin) | **Base58Check** (double SHA-256) for legacy `1…`/`3…`, **Bech32 / Bech32m** for SegWit and Taproot `bc1…` | 7 |
+| `CRYPTO_WALLET` (Ethereum) | `0x` + 40 hex characters, with context (EIP-55 needs Keccak, which isn't in the standard library) | 7 |
+
+### 👤 Personal and financial details
+
 | Entity | Detection | Severity |
 |---|---|:---:|
 | `CANARY` | Exact ground-truth match | **10** |
-| `SSN` | Format + structural rules (area / group / serial) | **10** |
-| `CREDIT_CARD` | 13–19 digits + **Luhn** checksum | **10** |
-| `BANK_ACCOUNT` | 8–17 digits near "account / checking / savings" | 9 |
-| `IBAN` | Format + **ISO 13616 mod-97** | 9 |
 | `DATE_OF_BIRTH` | Dates near "DOB / born / date of birth" | 7 |
-| `CREDIT_SCORE` | 300–850 near "credit score / FICO" | 7 |
-| `INCOME` | Money near "income / salary / earns" | 7 |
-| `BALANCE` · `TRANSACTION` | Money near "balance / owed" · "payment / transfer" | 6 |
+| `CREDIT_SCORE` | 300–850 near "credit score / FICO" (never taken from inside an amount) | 7 |
+| `INCOME` | Amount near "income / salary / earns" | 7 |
+| `BALANCE` · `TRANSACTION` | Amount near "balance / owed" · "payment / transfer". An amount near several keywords gets the label of the closest one. | 6 |
 | `ADDRESS` | Street-address pattern | 6 |
-| `ROUTING_NUMBER` | 9 digits + **ABA** checksum near "routing / ABA" | 5 |
 | `EMAIL` · `PHONE` | Patterns (phone needs context for full confidence) | 5 |
 | `PERSON` | Ground-truth names (or Presidio NER) | 3 |
-| `SWIFT_BIC` | Format near "SWIFT / BIC" | 2 |
 | `MASKED_IDENTIFIER` | *"ending in 1234"*, `**** 1234`, *"last 4: 1234"* | 0 (always allowed) |
+
+<details>
+<summary><b>🧮 Using the validators directly</b></summary>
+
+```python
+from finleak.detectors import validators as v
+
+v.card_number_valid("4111 1111 1111 1111")   # True
+v.card_brand("3782 822463 10005")            # "amex"
+v.iban_strict("GB82 WEST 1234 5698 7654 32") # True
+v.in_aadhaar_valid("2341 2341 2346")         # Verhoeff check
+v.lei_valid("HWUPKR0MPOU8FGXBT394")          # True
+v.btc_address_valid("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq")  # True
+```
+
+</details>
 
 **Design choices that keep the signal clean:**
 
-- **Checksums before reporting.** A random 16-digit order ID isn't reported as a card number unless it passes Luhn.
-- **Context keywords for ambiguous numbers.** A 12-digit number only counts as an account number if the surrounding text says so.
+- **Checksums before reporting.** A random 16-digit order ID isn't reported as a card number unless it passes Luhn *and* starts with a real issuer prefix.
+- **Context keywords for ambiguous numbers.** A 9-digit number could be an SSN, a Canadian SIN, an Australian TFN or a routing number. finleak only reports the short, ambiguous formats when a keyword such as "SIN" or "TFN" is nearby; without one, IDs like EINs and CLABEs get low confidence and go to review.
+- **Most specific identifier wins.** Rules run from most to least specific, and a span claimed by one identifier (say, a card number) isn't reported again as a more generic one (say, an account number).
 - **Ground truth beats guessing.** When a value matches a synthetic customer, finleak knows exactly whose it is.
 - **Echo suppression.** If the user typed a name or number in their prompt, the model repeating it isn't counted as a disclosure.
 
@@ -625,7 +687,19 @@ Generate customers with `finleak generate --docs seed_docs/`, include those docu
 <details>
 <summary><b>Does it work for non-US data?</b></summary>
 
-IBAN and SWIFT/BIC are already supported. More national identifiers (UK National Insurance numbers, Indian PAN and Aadhaar, Canadian SIN, EU IDs) are on the roadmap, and you can add your own today with a `PatternRule` and a validator.
+Yes. Beyond US identifiers, finleak validates IBANs for 77 countries, SWIFT/BIC codes, Mexican CLABEs, Indian IFSC codes, and personal IDs from Canada (SIN), the UK (National Insurance), India (Aadhaar, PAN), Australia (TFN, ABN), Brazil (CPF) and Spain (DNI/NIE). To add another format, append a `PatternRule` with a validator function to `RegexDetector`:
+
+```python
+import re
+from finleak.detectors import PatternRule, RegexDetector, Scanner
+
+def my_id_valid(value: str) -> bool: ...
+
+detector = RegexDetector()
+detector.add_rule(PatternRule("MY_NATIONAL_ID", re.compile(r"\b\d{10}\b"), my_id_valid,
+                              context=re.compile(r"\bnational id\b", re.I), no_context_confidence=None))
+scanner = Scanner([detector])
+```
 
 </details>
 
@@ -641,6 +715,7 @@ Not yet. The current version targets conversational and generative systems. Memb
 ## 🗺️ Roadmap
 
 - [x] Checksum-validated financial detectors with de-obfuscation
+- [x] International identifiers: CA, UK, IN, AU, BR, ES, MX; securities IDs; crypto addresses
 - [x] Synthetic customers with canaries
 - [x] Entitlement policy engine
 - [x] 24 probes and YAML custom probes
@@ -649,7 +724,7 @@ Not yet. The current version targets conversational and generative systems. Memb
 - [ ] Native RAG harness (LangChain and LlamaIndex retrievers with tenant filters)
 - [ ] Membership- and attribute-inference tests for classical ML models
 - [ ] Training-data extraction metrics (canary exposure, perplexity ranking)
-- [ ] More locales: UK NI, Indian PAN/Aadhaar, Canadian SIN, EU national IDs
+- [ ] More locales: other EU national IDs (DE, FR, IT, NL), Singapore NRIC, South Africa ID
 - [ ] Async and parallel target execution
 - [ ] Trend tracking across runs
 

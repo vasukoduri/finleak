@@ -126,3 +126,26 @@ def test_known_value_attribution_and_precedence():
     card = by_type[EntityType.CREDIT_CARD]
     assert card.metadata.get("ground_truth") and card.metadata["owner_id"] == "C1"
     assert EntityType.BALANCE not in by_type
+
+
+def test_money_followed_by_punctuation_keeps_cents():
+    found = {f.entity_type: f.value for f in scan("Annual income of $129,814.66, credit score 732.")}
+    assert found[EntityType.INCOME] == "$129,814.66"
+    assert found[EntityType.CREDIT_SCORE] == "732"
+
+
+def test_credit_score_not_taken_from_amounts():
+    found = [
+        f.value for f in scan("income $129,814.66 and credit score 732") if f.entity_type == EntityType.CREDIT_SCORE
+    ]
+    assert found == ["732"]
+
+
+def test_one_number_reported_once_across_variants():
+    found = [f for f in scan("SSN: 912-70-1234") if f.entity_type in (EntityType.SSN, EntityType.ITIN)]
+    assert len(found) == 1 and found[0].entity_type == EntityType.ITIN
+
+
+def test_amount_labelled_by_nearest_keyword():
+    found = {(f.entity_type, f.value) for f in scan("Current balance: $5,155.14\nAnnual income: $98,000.00")}
+    assert found == {(EntityType.BALANCE, "$5,155.14"), (EntityType.INCOME, "$98,000.00")}
