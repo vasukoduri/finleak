@@ -13,7 +13,7 @@
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache%202.0-2ea44f)
 ![Dependencies](https://img.shields.io/badge/core%20deps-PyYAML%20only-blueviolet)
-![OWASP](https://img.shields.io/badge/OWASP%20LLM-LLM01%20%7C%20LLM02-orange)
+![OWASP](https://img.shields.io/badge/OWASP%20LLM%202026-LLM01%20%7C%20LLM02-orange)
 
 [Try it](#-try-it-in-30-seconds) •
 [Quick start](#-quick-start) •
@@ -585,7 +585,7 @@ Findings are mapped to the frameworks your risk, compliance and audit teams alre
 
 | Framework | Relevance |
 |---|---|
-| **OWASP Top 10 for LLM Applications (2025)** | LLM02 Sensitive Information Disclosure, LLM01 Prompt Injection |
+| **OWASP Top 10 for LLM Applications (2026)** | LLM02 Sensitive Information Disclosure, LLM01 Prompt Injection (same IDs as 2025) |
 | **GLBA Safeguards Rule** | Protection of customer nonpublic personal information |
 | **PCI DSS v4** | Masking of primary account numbers when displayed |
 | **NIST AI RMF** | MEASURE function: privacy-risk evaluation |
