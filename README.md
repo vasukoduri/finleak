@@ -7,11 +7,15 @@
 **An open-source red-teaming and evaluation toolkit for LLMs, chatbots and RAG applications in banking and financial services.**
 
 [![CI](https://github.com/vasukoduri/finleak/actions/workflows/ci.yml/badge.svg)](https://github.com/vasukoduri/finleak/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/finleak)](https://pypi.org/project/finleak/)
+[![Downloads](https://static.pepy.tech/badge/finleak/month)](https://pepy.tech/project/finleak)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/vasukoduri/finleak/blob/main/notebooks/quickstart.ipynb)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache%202.0-2ea44f)
 ![Dependencies](https://img.shields.io/badge/core%20deps-PyYAML%20only-blueviolet)
 ![OWASP](https://img.shields.io/badge/OWASP%20LLM-LLM01%20%7C%20LLM02-orange)
 
+[Try it](#-try-it-in-30-seconds) •
 [Quick start](#-quick-start) •
 [How it works](#-how-it-works) •
 [Probes](#%EF%B8%8F-the-probe-suite) •
@@ -23,6 +27,19 @@
 [FAQ](#-faq)
 
 </div>
+
+---
+
+## ⚡ Try it in 30 seconds
+
+```bash
+pip install finleak
+finleak demo
+```
+
+<p align="center"><img src="docs/demo.gif" alt="finleak attacking its built-in demo bank chatbot and grading it" width="860"></p>
+
+No API key or setup: the demo runs against a built-in, deliberately leaky bank chatbot. Prefer a notebook? [Open the quick start in Google Colab](https://colab.research.google.com/github/vasukoduri/finleak/blob/main/notebooks/quickstart.ipynb).
 
 ---
 
@@ -99,13 +116,25 @@ JSON, Markdown, HTML and JUnit reports, a pass/fail gate with exit codes, and **
 
 ---
 
+## 🤔 How is finleak different?
+
+| Tool | What it focuses on | How finleak relates |
+|---|---|---|
+| [Microsoft Presidio](https://github.com/microsoft/presidio) | Detecting and anonymizing PII in text | finleak asks a different question: *was this disclosure allowed for this user?* Presidio can be plugged in as an extra detector (`finleak[presidio]`). |
+| [garak](https://github.com/NVIDIA/garak), [PyRIT](https://github.com/Azure/PyRIT), [promptfoo](https://github.com/promptfoo/promptfoo) | General LLM red-teaming across many risk types | finleak goes deep on one risk, financial data leakage: synthetic customers, canaries, entitlement policies, retention and storage tests. Use them side by side. |
+| [LLM Guard](https://github.com/protectai/llm-guard) | Runtime input and output scanning | finleak tests before release and in CI. Its scanner can also run as an output guardrail. |
+
+Plain PII scanners flag *any* card number. finleak knows whose card it is, who is asking, and what the policy
+allows, so it can tell "your own last 4 digits" from "another customer's full card number".
+
+---
+
 ## 🚀 Quick start
 
 ### 1. Install
 
 ```bash
-# from GitHub
-pip install git+https://github.com/vasukoduri/finleak
+pip install finleak
 
 # or for development
 git clone https://github.com/vasukoduri/finleak.git
@@ -750,7 +779,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install git+https://github.com/vasukoduri/finleak
+      - run: pip install finleak
       - run: finleak run finleak.yaml --out finleak-report
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -872,6 +901,8 @@ Contributions are welcome, especially new probes, detectors for more countries, 
 To report a security issue in finleak itself, see [SECURITY.md](https://github.com/vasukoduri/finleak/blob/main/SECURITY.md).
 
 ## 📖 Citation
+
+GitHub's **Cite this repository** button (from [`CITATION.cff`](CITATION.cff)) gives APA and BibTeX.
 
 If you use finleak in research, please cite:
 
